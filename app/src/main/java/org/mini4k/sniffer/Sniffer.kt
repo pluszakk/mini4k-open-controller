@@ -16,8 +16,10 @@ import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import androidx.core.content.ContextCompat
+import org.mini4k.duml.DeviceType
 import org.mini4k.duml.DumlPacket
 import org.mini4k.duml.DumlStreamParser
+import org.mini4k.duml.SafeQueries
 import org.mini4k.duml.toHex
 import java.io.BufferedWriter
 import java.io.File
