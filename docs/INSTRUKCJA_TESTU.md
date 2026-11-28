@@ -55,3 +55,15 @@ Pliki możesz wrzucić bezpośrednio do rozmowy w aplikacji Claude.
 | DUML jest, ale część pakietów ma flagę szyfrowania | Częściowo czytelne. Trzeba przeanalizować nagranie. |
 | dane nie wyglądają na DUML | Prawdopodobnie szyfrowanie albo inny protokół. |
 | kontroler milczy (0 bajtów) | Kontroler czeka na „przywitanie” od aplikacji DJI. Wtedy przechodzimy do planu B na komputerze z Windows. |
+
+## 5. Test C: tryb z zapytaniem (po aktualizacji aplikacji)
+
+Ten test sprawdza, czy po wysłaniu dronowi nieszkodliwego pytania „podaj wersję" zacznie on nadawać telemetrię (bateria, GPS, wysokość). Aplikacja nie wysyła żadnych komend lotu — tylko pytanie o wersję.
+
+Bezpieczeństwo jak wcześniej: **dron na ziemi, bez śmigieł, nie ruszaj drążków.**
+
+1. Zaktualizuj aplikację do najnowszej wersji z [releases](https://github.com/pluszakk/mini4k-open-controller/releases/tag/latest).
+2. Podłącz telefon do kontrolera jak w Teście A, włącz drona, zamknij DJI Fly.
+3. Naciśnij **„Start + zapytanie o wersję"** (nie zwykły Start).
+4. Odczekaj 2 minuty. Obserwuj, czy pojawią się nowe typy pakietów (np. od „FlyController").
+5. **Stop**, **Wyślij nagranie**, wrzuć plik i zrzut ekranu tutaj.

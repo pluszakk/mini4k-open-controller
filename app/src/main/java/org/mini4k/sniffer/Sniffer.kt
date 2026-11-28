@@ -22,6 +22,7 @@ import org.mini4k.duml.toHex
 import java.io.BufferedWriter
 import java.io.File
 import java.io.FileInputStream
+import java.io.FileOutputStream
 import java.io.IOException
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -53,6 +54,11 @@ class Sniffer(context: Context) {
     private var connection: UsbDeviceConnection? = null
     private val claimed = mutableListOf<UsbInterface>()
     private var accessoryFd: ParcelFileDescriptor? = null
+    private var accessoryOut: java.io.OutputStream? = null
+    private var pendingQueryMode = false
+    private var queryMode = false
+    private var queriesSent = 0L
+    private var querySeq = 0xFF00
 
     private class Source(val name: String) {
         val commands = HashMap<String, Int>()
@@ -76,12 +82,14 @@ class Sniffer(context: Context) {
         val sources: List<SourceView>,
         val recent: List<String>,
         val file: File?,
+        val queryMode: Boolean,
+        val queriesSent: Long,
     )
 
     private val permissionReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             val granted = intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)
-            if (granted) start() else setStatus("Brak zgody na dostęp do USB. Spróbuj jeszcze raz.")
+            if (granted) start(synchronized(lock) { pendingQueryMode }) else setStatus("Brak zgody na dostęp do USB. Spróbuj jeszcze raz.")
         }
     }
 
@@ -121,9 +129,17 @@ class Sniffer(context: Context) {
         devices.forEach { append(UsbDescriber.describeDevice(it)) }
     }
 
-    /** Starts listening to the first DJI accessory or device, asking for permission if needed. */
-    fun start() {
+    /**
+     * Starts listening to the first DJI accessory or device, asking for permission if needed.
+     *
+     * [queryMode] = true additionally sends harmless get-version queries (accessory mode only),
+     * to find out whether the controller answers and starts pushing flight telemetry. Every
+     * outbound packet is built through [SafeQueries], which can only produce allowlisted
+     * status queries — never a flight, motor, gimbal or camera command.
+     */
+    fun start(queryMode: Boolean = false) {
         if (isRunning()) return
+        synchronized(lock) { pendingQueryMode = queryMode }
         val accessory = usb.accessoryList?.firstOrNull()
         if (accessory != null) {
             if (!usb.hasPermission(accessory)) {
@@ -131,7 +147,7 @@ class Sniffer(context: Context) {
                 usb.requestPermission(accessory, permissionIntent())
                 return
             }
-            startAccessory(accessory)
+            startAccessory(accessory, queryMode)
             return
         }
         val devices = usb.deviceList.values
@@ -154,15 +170,17 @@ class Sniffer(context: Context) {
         return PendingIntent.getBroadcast(app, 0, intent, flags)
     }
 
-    private fun startAccessory(accessory: UsbAccessory) {
+    private fun startAccessory(accessory: UsbAccessory, queryMode: Boolean) {
         val fd = usb.openAccessory(accessory)
         if (fd == null) {
             setStatus("Nie udało się otworzyć akcesorium. Czy DJI Fly jest zamknięte?")
             return
         }
-        beginCapture("accessory", UsbDescriber.describeAccessory(accessory))
-        synchronized(lock) { accessoryFd = fd }
-        // Input stream only. We deliberately never create an output stream.
+        beginCapture(if (queryMode) "accessory-query" else "accessory", UsbDescriber.describeAccessory(accessory))
+        synchronized(lock) {
+            accessoryFd = fd
+            this.queryMode = queryMode
+        }
         val input = FileInputStream(fd.fileDescriptor)
         startReader("accessory-in") { buf ->
             try {
@@ -172,8 +190,61 @@ class Sniffer(context: Context) {
                 -2 // closed by stop() or the cable was pulled
             }
         }
-        setStatus("Nagrywam (tryb akcesorium).")
+        if (queryMode) {
+            val out = FileOutputStream(fd.fileDescriptor)
+            synchronized(lock) { accessoryOut = out }
+            writeLine("# QUERY MODE: sending get-version queries only (General/0x01), via SafeQueries allowlist")
+            startQuerySender(out)
+            setStatus("Nagrywam i wysyłam zapytania o wersję (tryb eksperymentalny).")
+        } else {
+            setStatus("Nagrywam (tryb akcesorium).")
+        }
     }
+
+    /**
+     * Periodically sends a get-version query to the flight controller and the RC radio.
+     * These are the only packets the app ever transmits; [SafeQueries.versionQueryFrame]
+     * refuses to build anything but allowlisted status queries.
+     */
+    private fun startQuerySender(out: java.io.OutputStream) {
+        val t = Thread(Runnable {
+            // receiver types: 3 = FlyController (the drone), 6 = RemoteRadio (the controller)
+            val receivers = intArrayOf(3, 6)
+            var i = 0
+            while (isRunning()) {
+                val receiver = receivers[i % receivers.size]
+                i++
+                val seq = synchronized(lock) { querySeq = (querySeq + 1) and 0xFFFF; querySeq }
+                val frame = try {
+                    SafeQueries.versionQueryFrame(receiver, seq)
+                } catch (e: Exception) {
+                    break // allowlist violation: must never happen, but never send if it does
+                }
+                try {
+                    out.write(frame)
+                    out.flush()
+                } catch (e: IOException) {
+                    break
+                }
+                synchronized(lock) {
+                    queriesSent++
+                    writeLineLocked("# sent get-version to ${DeviceTypeName(receiver)} seq=$seq ${frame.toHexSafe()}")
+                }
+                try {
+                    Thread.sleep(1500)
+                } catch (e: InterruptedException) {
+                    break
+                }
+            }
+        }, "usb-query-sender")
+        t.isDaemon = true
+        synchronized(lock) { workers += t }
+        t.start()
+    }
+
+    private fun DeviceTypeName(t: Int): String = DeviceType.nameOf(t)
+
+    private fun ByteArray.toHexSafe(): String = this.toHex()
 
     private fun startDevice(device: UsbDevice) {
         val conn = usb.openDevice(device)
@@ -245,6 +316,7 @@ class Sniffer(context: Context) {
             writer = file.bufferedWriter()
             bytesWritten = 0
             fileLimitHit = false
+            queriesSent = 0
             startedAt = SystemClock.elapsedRealtime()
             running = true
         }
@@ -315,6 +387,11 @@ class Sniffer(context: Context) {
             workers.clear()
         }
         try {
+            accessoryOut?.close()
+        } catch (e: IOException) {
+            // already closed
+        }
+        try {
             accessoryFd?.close() // unblocks a pending accessory read
         } catch (e: IOException) {
             // already closed
@@ -328,6 +405,7 @@ class Sniffer(context: Context) {
             claimed.clear()
             connection = null
             accessoryFd = null
+            accessoryOut = null
             val seconds = (SystemClock.elapsedRealtime() - startedAt) / 1000
             fileLimitHit = false
             writeLineLocked("# stopped after ${seconds}s")
@@ -361,6 +439,8 @@ class Sniffer(context: Context) {
             },
             recent = recent.toList(),
             file = captureFile,
+            queryMode = queryMode,
+            queriesSent = queriesSent,
         )
     }
 

@@ -104,12 +104,36 @@ private fun SnifferScreen(sniffer: Sniffer, onShare: (Sniffer.Snapshot) -> Unit)
             if (snapshot.running) {
                 Button(onClick = { sniffer.stop() }) { Text("Stop") }
             } else {
-                Button(onClick = { sniffer.start() }) { Text("Start") }
+                Button(onClick = { sniffer.start(queryMode = false) }) { Text("Start (tylko nasłuch)") }
             }
             OutlinedButton(
                 onClick = { onShare(snapshot) },
                 enabled = !snapshot.running && snapshot.file != null,
             ) { Text("Wyślij nagranie") }
+        }
+
+        if (!snapshot.running) {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(12.dp)) {
+                    Text("Tryb z zapytaniem (eksperyment)", fontWeight = FontWeight.SemiBold)
+                    Text(
+                        "Wysyła dronowi tylko nieszkodliwe pytanie o wersję oprogramowania, żeby sprawdzić, " +
+                            "czy zacznie nadawać telemetrię. Żadnych komend lotu. Rób to z dronem na ziemi i bez śmigieł.",
+                        fontSize = 12.sp,
+                        modifier = Modifier.padding(top = 4.dp, bottom = 8.dp),
+                    )
+                    OutlinedButton(onClick = { sniffer.start(queryMode = true) }) {
+                        Text("Start + zapytanie o wersję")
+                    }
+                }
+            }
+        }
+
+        if (snapshot.queryMode) {
+            Text(
+                "Tryb z zapytaniem aktywny. Wysłano zapytań: ${snapshot.queriesSent}",
+                fontWeight = FontWeight.SemiBold,
+            )
         }
 
         snapshot.sources.forEach { s ->

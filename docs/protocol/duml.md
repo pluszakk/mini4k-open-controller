@@ -36,3 +36,28 @@ Both are checked in `duml/src/test` against the example packet from Figure 2 of 
 | Telemetry command ids for Mini 4K | unknown |
 
 Sources: [o-gs/dji-firmware-tools](https://github.com/o-gs/dji-firmware-tools), [NDSS 2023 paper](https://www.ndss-symposium.org/wp-content/uploads/2023/02/ndss2023_f217_paper.pdf).
+
+## LogicLink framing (accessory mode) — confirmed on Mini 4K
+
+In Android accessory mode the RC-N1C presents itself as accessory `manufacturer=DJI model=com.dji.logiclink`. Each USB read is one or more frames:
+
+```
+55 CC 49 57 | len (uint16 LE) | 00 00 | <DUML packet of len bytes>
+```
+
+Confirmed 2026-11-28 on a real Mini 4K capture: every read began with `55 CC 49 57`, the length field equalled the inner DUML length, and the two trailing bytes were `00 00`. We reuse this framing to transmit (see `SafeQueries`).
+
+## Observed command ids (Mini 4K, Test A, passive, DJI Fly closed)
+
+| sender → receiver | set / id | len | meaning (status) |
+| --- | --- | --- | --- |
+| RemoteRadio → MobileApp | 0x06 / 0x05 | 13 | RC control channels, 16-bit LE, center 0x0400 (confirmed) |
+| RemoteRadio → MobileApp | 0x06 / 0x1e | 6 | RC signal/status (unconfirmed) |
+| OfdmGround → MobileApp | 0x09 / 0x30, 0x36, 0x43 | var | video-link / SDR stats (unconfirmed) |
+| OfdmGround → MobileApp | 0x00 / 0x76 | 602 | JSON SDR report, contains `devcie_name":"WM231"` = Mini 2 SE internal code |
+
+Note: no FlyController (0x03) / Battery / OSD packets appear until the app subscribes. The aircraft's flight telemetry (battery, GPS, altitude) is not pushed passively.
+
+## Internal model
+
+The JSON report names the drone `WM231`, the internal code of the DJI Mini 2 SE. This confirms at firmware level that the Mini 4K is a Mini 2 SE variant.
